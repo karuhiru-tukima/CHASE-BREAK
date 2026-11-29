@@ -615,6 +615,13 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const rand = (a, b) => a + Math.random() * (b - a);
 
 const RAM_MIN_KMH = 250;
+function cameraZoomTarget(speed, boostFx, touchLayout, width, height, reduced = false) {
+  const base = touchLayout ? Math.min(.8,height/480) : width<720 ? .8 : 1.05;
+  if (reduced) return base;
+  if (touchLayout || width<720) return base-boostFx*(width<720?.25:.32);
+  const amount=clamp(speed/290,0,1),speedPull=.18*amount*amount*(3-2*amount);
+  return base-speedPull-.28*boostFx;
+}
 function pursuitTarget(level) { return [3,5,7,9,12][clamp(Math.floor(level),1,5)-1]; }
 function playerCausedCrash(car, player, camera, width, height) {
   return (car.pursuitCredit || 0)>0 && dist(car,player)<450 && explosionFeedback(car,player,camera,width,height)>0;
@@ -960,8 +967,8 @@ class ChaseGame {
     this.pickups = this.pickups.filter(item => !item.taken&&dist(item,p)<1500); this.nextPickup -= dt;
     if (this.nextPickup <= 0) { this.nextPickup = this.pickups.length<12?.5:8; if (this.pickups.length < 22) this.addPickup(Math.random() > .5 ? 'repair' : 'boost'); }
     this.health = Math.max(0, this.health);
-    const desiredZoom = this.touchLayout ? Math.min(.8,this.h/480) : this.w < 720 ? .8 : 1.05;
-    this.camera.zoom = lerp(this.camera.zoom, desiredZoom - (this.reduced?0:this.boostFx*(this.w<720?.25:.32)), 1 - Math.exp(-(boosting?6:3) * dt));
+    const desiredZoom = cameraZoomTarget(motionSpeed,this.boostFx,this.touchLayout,this.w,this.h,this.reduced);
+    this.camera.zoom = lerp(this.camera.zoom, desiredZoom, 1 - Math.exp(-(boosting?6:3) * dt));
     const lead=.3+this.boostFx*.12;
     this.camera.x = lerp(this.camera.x, p.x + p.vx*lead, 1 - Math.exp(-5 * dt)); this.camera.y = lerp(this.camera.y, p.y + p.vy*lead, 1 - Math.exp(-5 * dt));
     if (this.time - this.lastHud > .07) { this.lastHud = this.time; this.hud(); }
