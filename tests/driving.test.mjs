@@ -89,8 +89,8 @@ test('city renderer covers all four districts at a negative/positive coordinate 
   const ctx=new Proxy({}, {get(target,key){if(key==='createRadialGradient')return()=>gradient;if(key==='clip')return()=>clips++;if(key==='translate')return(x,y)=>moves.push([x,y]);return target[key]||(()=>{});},set(target,key,value){target[key]=value;return true;}});
   drawCity(ctx,{x:0,y:0},350,0);assert.equal(clips,4);assert.ok(moves.some(([x,y])=>x===-CITY_SIZE&&y===-CITY_SIZE));assert.ok(moves.some(([x,y])=>x===0&&y===0));
 });
-test('boost builds visual speed effects, while reduced motion suppresses camera zoom and ghosts',()=>{
+test('boost builds visual speed effects, while reduced motion slows camera zoom and suppresses ghosts',()=>{
   const a=simulation(),b=simulation();b.reduced=true;
   for(const g of[a,b]){g.police=[];g.pickups=[];g.spawnTimer=999;g.nextPickup=999;g.mouse.boosting=true;for(let i=0;i<96;i++)g.update(1/120);}
-  assert.ok(a.boostFx>.3);assert.ok(a.afterimages.length>0);assert.equal(b.afterimages.length,0);assert.ok(a.camera.zoom<b.camera.zoom-.1);
+  assert.ok(a.boostFx>.3);assert.ok(a.afterimages.length>0);assert.equal(b.afterimages.length,0);assert.ok(a.camera.zoom<b.camera.zoom);assert.ok(b.camera.zoom<.95);
 });

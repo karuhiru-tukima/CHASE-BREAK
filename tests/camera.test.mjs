@@ -14,8 +14,9 @@ test('desktop camera pulls back as actual speed rises and further during boost',
 test('mobile framing and reduced-motion preferences retain their existing behavior',()=>{
   assert.equal(cameraZoomTarget(480,1,true,667,320),Math.min(.8,320/480)-.25);
   assert.equal(cameraZoomTarget(480,1,false,600,800),.55);
-  assert.equal(cameraZoomTarget(480,1,false,1280,800,true),1.05);
+  assert.ok(Math.abs(cameraZoomTarget(480,1,false,1280,800,true)-.59)<1e-8);
   assert.equal(cameraZoomTarget(0,0,false,1280,800,true),1.05);
+  assert.equal(cameraZoomTarget(480,1,true,667,320,true),Math.min(.8,320/480));
 });
 
 test('desktop acceleration and braking transition the camera smoothly in live updates',()=>{
