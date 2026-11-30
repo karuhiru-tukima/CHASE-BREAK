@@ -451,7 +451,17 @@ return {roads,roadNodes,roadEdges,CITY_SIZE,plazas,parks,buildings,trees,parkedC
 const Renderer=(()=>{const {roads,roadNodes,plazas,parks,buildings,trees,sampleRoad,CITY_SIZE}=City;
 const TAU = Math.PI * 2;
 const neonColors = ['#f66aaf', '#35dce1', '#eebc5c', '#a88dff'];
-function glow(ctx,x,y,radius,color){const g=ctx.createRadialGradient(x,y,0,x,y,radius);g.addColorStop(0,color);g.addColorStop(1,'#00000000');ctx.fillStyle=g;ctx.fillRect(x-radius,y-radius,radius*2,radius*2);}
+const glowSprites=new Map();
+function glow(ctx,x,y,radius,color){
+  let sprite=glowSprites.get(color);
+  if(!sprite&&(typeof OffscreenCanvas==='function'||typeof document!=='undefined')){
+    const canvas=typeof OffscreenCanvas==='function'?new OffscreenCanvas(128,128):document.createElement('canvas');canvas.width=128;canvas.height=128;
+    const paint=canvas.getContext('2d');
+    if(paint){const g=paint.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,color);g.addColorStop(1,'#00000000');paint.fillStyle=g;paint.fillRect(0,0,128,128);sprite=canvas;if(glowSprites.size>=32)glowSprites.delete(glowSprites.keys().next().value);glowSprites.set(color,sprite);}
+  }
+  if(sprite){ctx.drawImage(sprite,x-radius,y-radius,radius*2,radius*2);return;}
+  const g=ctx.createRadialGradient(x,y,0,x,y,radius);g.addColorStop(0,color);g.addColorStop(1,'#00000000');ctx.fillStyle=g;ctx.fillRect(x-radius,y-radius,radius*2,radius*2);
+}
 const roadShapes=new WeakMap();
 function strokeRoad(ctx,road){
   if(typeof Path2D==='function'){let path=roadShapes.get(road);if(!path){path=new Path2D();road.points.forEach((p,i)=>i?path.lineTo(p.x,p.y):path.moveTo(p.x,p.y));roadShapes.set(road,path);}ctx.stroke(path);}
@@ -638,8 +648,8 @@ const RAM_MIN_KMH = 250;
 function cameraZoomTarget(speed, boostFx, touchLayout, width, height, reduced = false) {
   const base = touchLayout ? Math.min(.8,height/480) : width<720 ? .8 : 1.05;
   if (touchLayout || width<720) return reduced ? base : base-boostFx*(width<720?.25:.32);
-  const amount=clamp(speed/290,0,1),speedPull=.18*amount*amount*(3-2*amount);
-  return base-speedPull-.28*boostFx;
+  const amount=clamp(speed/290,0,1),speedPull=.05*amount*amount*(3-2*amount);
+  return base-speedPull-.10*boostFx;
 }
 function pursuitTarget(level) { return [3,5,7,9,12][clamp(Math.floor(level),1,5)-1]; }
 function playerCausedCrash(car, player, camera, width, height) {
@@ -905,13 +915,15 @@ class ChaseGame {
     if (Math.abs(p.speed) > 90 && (steer || braking)) {
       this.trails.push({ x: p.x, y: p.y, angle: p.angle, life: 6 }); if (this.trails.length > 650) this.trails.shift();
     }
-    if (boosting && Math.random() < .65) {
+    this.boostParticleClock=boosting?(this.boostParticleClock||0)+dt:0;
+    if (boosting && this.boostParticleClock >= .025) {
+      this.boostParticleClock%=.025;
       this.particles.push({ x: p.x - Math.cos(p.angle) * 25, y: p.y - Math.sin(p.angle) * 25, vx: -Math.cos(p.angle) * 100 + rand(-20, 20), vy: -Math.sin(p.angle) * 100 + rand(-20, 20), life: .3, max: .3, size: rand(4, 9), color: '#46dfff' });
     }
     const motionSpeed=Math.hypot(p.vx,p.vy);
     this.boostFx=lerp(this.boostFx,boosting?clamp(motionSpeed/420,0,1):0,1-Math.exp(-(boosting?9:5)*dt));
     this.afterimageClock+=dt;
-    if(boosting&&motionSpeed>90&&!this.reduced&&this.afterimageClock>=.03){this.afterimageClock=0;this.afterimages.push({x:p.x,y:p.y,angle:p.angle,life:.28});if(this.afterimages.length>14)this.afterimages.shift();}
+    if(boosting&&motionSpeed>90&&!this.reduced&&this.afterimageClock>=.05){this.afterimageClock=0;this.afterimages.push({x:p.x,y:p.y,angle:p.angle,life:.28});if(this.afterimages.length>7)this.afterimages.shift();}
     const level = Math.min(5, 1 + Math.floor(this.time / 25));
     if (level !== this.level) { this.level = level; this.spawnTimer=Math.min(this.spawnTimer,.2);this.onAnnouncement(`WANTED LEVEL ${level}`); this.audio.tone(700, .4); }
     this.spawnTimer -= dt;
@@ -1029,15 +1041,16 @@ class ChaseGame {
     if (demo) ctx.rotate(-.38);
     ctx.translate(-cam.x, -cam.y);
     const view = Math.max(this.w, this.h) / (2*cam.zoom) + 220;
+    const visible=o=>Math.abs(o.x-cam.x)<view+100&&Math.abs(o.y-cam.y)<view+100;
     drawCity(ctx, cam, view, t);
-    for (const car of parkedCars) this.car(car, car.color, false, t, false, true);
+    for (const car of parkedCars) if(visible(car))this.car(car, car.color, false, t, false, true);
     if (!demo) {
-      for (const trail of this.trails) { ctx.save(); ctx.translate(trail.x, trail.y); ctx.rotate(trail.angle); ctx.fillStyle = `rgba(0,0,0,${trail.life / 6 * .35})`; ctx.fillRect(-8, -12, 12, 3); ctx.fillRect(-8, 9, 12, 3); ctx.restore(); }
+      for (const trail of this.trails) { if(!visible(trail))continue;ctx.save(); ctx.translate(trail.x, trail.y); ctx.rotate(trail.angle); ctx.fillStyle = `rgba(0,0,0,${trail.life / 6 * .35})`; ctx.fillRect(-8, -12, 12, 3); ctx.fillRect(-8, 9, 12, 3); ctx.restore(); }
       for (const item of this.pickups) { const color = item.type === 'repair' ? '#bcff4a' : '#20d9ff'; ctx.save(); ctx.translate(item.x, item.y); ctx.rotate(Math.PI / 4); ctx.fillStyle = '#0d211a'; ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.shadowColor = color; ctx.shadowBlur = 12; ctx.fillRect(-13, -13, 26, 26); ctx.strokeRect(-13, -13, 26, 26); ctx.shadowBlur = 0; ctx.rotate(-Math.PI / 4); ctx.fillStyle = color; ctx.font = 'bold 21px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(item.type === 'repair' ? '+' : 'ϟ', 0, 1); ctx.restore(); }
-      for (const c of this.police) this.car(c, '#dee9e5', true, t);
-      for(const ghost of this.afterimages){ctx.save();ctx.translate(ghost.x,ghost.y);ctx.rotate(ghost.angle);ctx.globalAlpha=ghost.life/.28*.2;ctx.fillStyle='#45e4ff';ctx.shadowColor='#20d9ff';ctx.shadowBlur=14;ctx.fillRect(-25,-12,50,24);ctx.restore();}
+      for (const c of this.police) if(visible(c))this.car(c, '#dee9e5', true, t);
+      for(const ghost of this.afterimages){if(!visible(ghost))continue;ctx.save();ctx.translate(ghost.x,ghost.y);ctx.rotate(ghost.angle);ctx.globalAlpha=ghost.life/.28*.2;ctx.fillStyle='#45e4ff';ctx.fillRect(-25,-12,50,24);ctx.restore();}
       if (this.player) this.car(this.player, this.color, false, t, this.boosting && this.mode === 'playing');
-      for(const e of this.explosions)this.drawExplosion(ctx,e);
+      for(const e of this.explosions)if(visible(e))this.drawExplosion(ctx,e);
       for (const p of this.particles) {
         ctx.globalAlpha = clamp(p.life / p.max, 0, 1); ctx.fillStyle = p.color;
         if(p.kind==='spark'){ctx.strokeStyle=p.color;ctx.lineWidth=p.size*.5;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-p.vx*.045,p.y-p.vy*.045);ctx.stroke();}
@@ -1063,11 +1076,23 @@ class ChaseGame {
     }
   }
   drawBoostScreen(ctx,t){
-    const amount=this.boostFx;if(this.reduced||amount<.03)return;
-    const p=this.player,focusX=this.w/2+(p.x-this.camera.x)*this.camera.zoom+Math.cos(p.angle)*100,focusY=this.h/2+(p.y-this.camera.y)*this.camera.zoom+Math.sin(p.angle)*100;
-    ctx.save();const edge=ctx.createRadialGradient(this.w/2,this.h/2,Math.min(this.w,this.h)*.28,this.w/2,this.h/2,Math.max(this.w,this.h)*.65);edge.addColorStop(0,'#22cfff00');edge.addColorStop(1,`rgba(10,162,225,${amount*.16})`);ctx.fillStyle=edge;ctx.fillRect(0,0,this.w,this.h);
-    for(let i=0;i<42;i++){const a=i*2.399963,phase=(t*(1.3+amount)+i*.618034)%1,r=.5+phase*.95,x=focusX+Math.cos(a)*this.w*.51*r,y=focusY+Math.sin(a)*this.h*.58*r,dx=x-focusX,dy=y-focusY,d=Math.hypot(dx,dy)||1,length=(22+amount*88)*(0.4+phase);
-      ctx.globalAlpha=amount*(.12+phase*.4);ctx.strokeStyle=i%4?'#96edff':'#efffff';ctx.lineWidth=i%6?1:2;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+dx/d*length,y+dy/d*length);ctx.stroke();}
+    const amount=this.boostFx;if(amount<.03)return;
+    const w=this.w,h=this.h,ew=Math.min(140,w*.11),eh=Math.min(90,h*.13);
+    if(!this.speedEdges||this.speedEdges.w!==w||this.speedEdges.h!==h||this.speedEdges.dpr!==this.dpr){
+      const rects=[[0,0,ew,h],[w-ew,0,ew,h],[0,0,w,eh],[0,h-eh,w,eh]];
+      const axes=[[0,0,ew,0],[w,0,w-ew,0],[0,0,0,eh],[0,h,0,h-eh]];
+      this.speedEdges={w,h,dpr:this.dpr,paints:axes.map((a,i)=>{const g=ctx.createLinearGradient(...a);g.addColorStop(0,'rgba(35,209,255,.36)');g.addColorStop(1,'rgba(35,209,255,0)');return{g,rect:rects[i]};})};
+    }
+    ctx.save();ctx.globalAlpha=amount;
+    for(const paint of this.speedEdges.paints){ctx.fillStyle=paint.g;ctx.fillRect(...paint.rect);}
+    ctx.globalAlpha=amount*(this.reduced?.28:.6);ctx.strokeStyle='#c6f6ff';ctx.lineWidth=1.4;ctx.beginPath();
+    // One stroke batch at the edges; reduced motion keeps the lines stationary.
+    for(let i=0;i<(this.reduced?8:16);i++){
+      const side=i%4,phase=this.reduced?.55:(t*(2.8+amount*2.2)+i*.381)%1,along=.12+((i*.237)% .76),length=(35+amount*75)*(.6+phase);
+      if(side<2){const x=side===0?ew*(1-phase)*.65:w-ew*(1-phase)*.65,y=h*along;ctx.moveTo(x,y);ctx.lineTo(x+(side===0?-length:length),y+(y-h/2)*.07);}
+      else{const x=w*along,y=side===2?eh*(1-phase)*.65:h-eh*(1-phase)*.65;ctx.moveTo(x,y);ctx.lineTo(x+(x-w/2)*.07,y+(side===2?-length:length));}
+    }
+    ctx.stroke();
     ctx.restore();
   }
   car(c, color, police, t, boost = false, parked = false) {
