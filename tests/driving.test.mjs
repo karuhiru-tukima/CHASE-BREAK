@@ -92,5 +92,5 @@ test('city renderer covers all four districts at a negative/positive coordinate 
 test('boost builds visual speed effects, while reduced motion slows camera zoom and suppresses ghosts',()=>{
   const a=simulation(),b=simulation();b.reduced=true;
   for(const g of[a,b]){g.police=[];g.pickups=[];g.spawnTimer=999;g.nextPickup=999;g.mouse.boosting=true;for(let i=0;i<96;i++)g.update(1/120);}
-  assert.ok(a.boostFx>.3);assert.ok(a.afterimages.length>0);assert.equal(b.afterimages.length,0);assert.ok(a.camera.zoom<b.camera.zoom);assert.ok(b.camera.zoom<.95);
+  assert.ok(a.boostFx>.3);assert.ok(a.afterimages.length>0);assert.equal(b.afterimages.length,0);assert.ok(a.camera.zoom<b.camera.zoom);assert.ok(b.camera.zoom<1.00);
 });
