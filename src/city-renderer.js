@@ -1,7 +1,17 @@
 import { roads, roadNodes, plazas, parks, buildings, trees, sampleRoad, CITY_SIZE } from './city.js';
 const TAU = Math.PI * 2;
 const neonColors = ['#f66aaf', '#35dce1', '#eebc5c', '#a88dff'];
-function glow(ctx,x,y,radius,color){const g=ctx.createRadialGradient(x,y,0,x,y,radius);g.addColorStop(0,color);g.addColorStop(1,'#00000000');ctx.fillStyle=g;ctx.fillRect(x-radius,y-radius,radius*2,radius*2);}
+const glowSprites=new Map();
+function glow(ctx,x,y,radius,color){
+  let sprite=glowSprites.get(color);
+  if(!sprite&&(typeof OffscreenCanvas==='function'||typeof document!=='undefined')){
+    const canvas=typeof OffscreenCanvas==='function'?new OffscreenCanvas(128,128):document.createElement('canvas');canvas.width=128;canvas.height=128;
+    const paint=canvas.getContext('2d');
+    if(paint){const g=paint.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,color);g.addColorStop(1,'#00000000');paint.fillStyle=g;paint.fillRect(0,0,128,128);sprite=canvas;if(glowSprites.size>=32)glowSprites.delete(glowSprites.keys().next().value);glowSprites.set(color,sprite);}
+  }
+  if(sprite){ctx.drawImage(sprite,x-radius,y-radius,radius*2,radius*2);return;}
+  const g=ctx.createRadialGradient(x,y,0,x,y,radius);g.addColorStop(0,color);g.addColorStop(1,'#00000000');ctx.fillStyle=g;ctx.fillRect(x-radius,y-radius,radius*2,radius*2);
+}
 const roadShapes=new WeakMap();
 function strokeRoad(ctx,road){
   if(typeof Path2D==='function'){let path=roadShapes.get(road);if(!path){path=new Path2D();road.points.forEach((p,i)=>i?path.lineTo(p.x,p.y):path.moveTo(p.x,p.y));roadShapes.set(road,path);}ctx.stroke(path);}
