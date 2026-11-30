@@ -4,6 +4,21 @@ import { TouchInput, touchDrive } from './mobile-controls.mjs';
 export { buildings } from './city.js';
 const TAU = Math.PI * 2;
 export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+const GRID_COUNT=24,GRID_CELL=SIZE/GRID_COUNT,obstacleGrid=new Map(),obstacleOrder=new Map(obstacles.map((r,i)=>[r,i]));
+const gridKey=(x,y)=>((x%GRID_COUNT+GRID_COUNT)%GRID_COUNT)+((y%GRID_COUNT+GRID_COUNT)%GRID_COUNT)*GRID_COUNT;
+for(const r of obstacles){
+  const c=Math.abs(Math.cos(r.angle||0)),s=Math.abs(Math.sin(r.angle||0)),hx=(r.w*c+r.h*s)/2,hy=(r.w*s+r.h*c)/2,cx=r.x+r.w/2,cy=r.y+r.h/2;
+  for(let y=Math.floor((cy-hy)/GRID_CELL);y<=Math.floor((cy+hy)/GRID_CELL);y++)for(let x=Math.floor((cx-hx)/GRID_CELL);x<=Math.floor((cx+hx)/GRID_CELL);x++){
+    const key=gridKey(x,y);if(!obstacleGrid.has(key))obstacleGrid.set(key,[]);obstacleGrid.get(key).push(r);
+  }
+}
+export function nearbyObstacles(x,y,radius=22){
+  x=wrapCity(x);y=wrapCity(y);const found=new Set();
+  for(let gy=Math.floor((y-radius)/GRID_CELL);gy<=Math.floor((y+radius)/GRID_CELL);gy++)for(let gx=Math.floor((x-radius)/GRID_CELL);gx<=Math.floor((x+radius)/GRID_CELL);gx++)for(const r of obstacleGrid.get(gridKey(gx,gy))||[])found.add(r);
+  return [...found].sort((a,b)=>obstacleOrder.get(a)-obstacleOrder.get(b));
+}
+export function renderScale(width,height,ratio){return Math.min(ratio||1,1.5,Math.sqrt(3000000/Math.max(1,width*height)));}
+let minimapRoadShape;
 const lerp = (a, b, t) => a + (b - a) * t;
 const angleDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -93,7 +108,7 @@ export function boostStep(energy,locked,requested,braking,dt){
 }
 const clearLine = (a, b) => {
   const count = Math.ceil(dist(a, b) / 28);
-  for (let i = 1; i <= count; i++) { const x = wrapCity(lerp(a.x, b.x, i / count)), y = wrapCity(lerp(a.y, b.y, i / count)); if (obstacles.some(r => circleRect(x, y, 22, r))) return false; }
+    for (let i = 1; i <= count; i++) { const x = wrapCity(lerp(a.x, b.x, i / count)), y = wrapCity(lerp(a.y, b.y, i / count)); if (nearbyObstacles(x,y,22).some(r => circleRect(x, y, 22, r))) return false; }
   return true;
 };
 
@@ -133,7 +148,7 @@ export class ChaseGame {
   constructor(canvas, { onHud, onFinish, onPause, onAnnouncement, audio }) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d'); Object.assign(this, { onHud, onFinish, onPause, onAnnouncement, audio });
     this.keys = new Set(); this.mode = 'demo'; this.color = '#bcff4a'; this.camera = { x: 1600, y: 1600, zoom: 1 }; this.particles = []; this.trails = []; this.police = []; this.pickups = []; this.explosions=[];this.flash=0; this.demoTime = 0; this.frameTime = 0; this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.resize = () => { this.w = innerWidth; this.h = innerHeight; this.dpr = Math.min(devicePixelRatio || 1, 2); canvas.width = this.w * this.dpr; canvas.height = this.h * this.dpr; };
+    this.resize = () => { this.w = innerWidth; this.h = innerHeight; this.dpr = renderScale(this.w,this.h,devicePixelRatio); canvas.width = Math.floor(this.w * this.dpr); canvas.height = Math.floor(this.h * this.dpr);this.lastDrawMode=null; };
     window.addEventListener('resize', this.resize); this.resize();
     this.mouse={x:this.w/2,y:this.h/2-180,braking:false,boosting:false};this.inputMode='mouse';
     this.boostFx=0;this.afterimages=[];this.afterimageClock=0;
@@ -221,7 +236,16 @@ export class ChaseGame {
   }
   hitWalls(car, radius) {
     let impact = null;
-    for (const r of obstacles) { const n = circleRect(wrapCity(car.x), wrapCity(car.y), radius, r); if (n) { car.x += n.x * n.depth; car.y += n.y * n.depth; impact = n; } }
+    let pending=nearbyObstacles(car.x,car.y,radius);
+    while(pending.length){
+      const r=pending.shift(),n=circleRect(wrapCity(car.x),wrapCity(car.y),radius,r);
+      if(n){
+        car.x+=n.x*n.depth;car.y+=n.y*n.depth;impact=n;
+        // A collision can push into a new cell; retain the original obstacle order.
+        const current=obstacleOrder.get(r);
+        pending=[...new Set([...pending,...nearbyObstacles(car.x,car.y,radius)])].filter(b=>obstacleOrder.get(b)>current).sort((a,b)=>obstacleOrder.get(a)-obstacleOrder.get(b));
+      }
+    }
     return impact;
   }
   event(type) {
@@ -301,14 +325,15 @@ export class ChaseGame {
       }
       while (c.path.length>1&&(dist(c,c.path[0])<50||(dist(c,c.path[1])<170&&clearLine(c,c.path[1])))) c.path.shift();
       if(c.path.length&&dist(c,c.path[0])<30)c.path.shift();
-      const target = c.recovery>0?nearestRoadNode(c):dist(c,p)<470&&clearLine(c,p)?(clearLine(c,predicted)?predicted:p):(c.path[0]||goal);
-      const closeChase = dist(c,p)<350 && clearLine(c,p);
+      const playerDistance=dist(c,p),seesPlayer=playerDistance<470&&clearLine(c,p);
+      const target = c.recovery>0?nearestRoadNode(c):seesPlayer?(clearLine(c,predicted)?predicted:p):(c.path[0]||goal);
+      const closeChase = playerDistance<350 && seesPlayer;
       // Credit only a recent, moving-player chase, never a remote routing accident.
       c.pursuitCredit = closeChase && dist(c,p)<280 && motionSpeed>90 ? 2 : Math.max(0,(c.pursuitCredit||0)-dt);
       c.chaseMemory = closeChase ? 1 : Math.max(0,(c.chaseMemory||0)-dt);
       const chasing = c.chaseMemory>0;
       const desired = Math.atan2(target.y - c.y, target.x - c.x), diff = angleDiff(c.angle, desired);
-      const arresting = dist(c, p) < 130 && Math.abs(p.speed) < 65 && clearLine(c, p);
+      const arresting = playerDistance < 130 && Math.abs(p.speed) < 65 && seesPlayer;
       const pursuitSpeed=300+this.level*17+clamp((dist(c,p)-350)*.08,0,48),turnFactor=clamp(1-Math.abs(diff)/Math.PI,.32,1);
       let maxSpeed = c.recovery>0?125:arresting ? clamp((dist(c,p)-52)*3,0,200) : Math.min(pursuitSpeed*turnFactor,Math.max(90,dist(c,target)*3));
       if(!chasing)maxSpeed=Math.min(maxSpeed,lerp(320,95,clamp(Math.abs(diff)/1.4,0,1)),Math.max(75,Math.sqrt(2*190*dist(c,target))));
@@ -381,7 +406,8 @@ export class ChaseGame {
       for(const e of this.explosions)e.age+=dt;this.explosions=this.explosions.filter(e=>e.age<4);this.flash=Math.max(0,(this.flash||0)-dt*3.5);
       this.particles = this.particles.filter(p => p.life > 0); for (const p of this.trails) p.life -= dt; this.trails = this.trails.filter(p => p.life > 0); this.shake = Math.max(0, (this.shake || 0) - dt * 30);
     }
-    this.draw(t / 1000); requestAnimationFrame(time => this.frame(time));
+    if(this.mode!=='paused'||this.lastDrawMode!=='paused')this.draw(t/1000);
+    this.lastDrawMode=this.mode;requestAnimationFrame(time => this.frame(time));
   }
   draw(t) {
     const ctx = this.ctx, demo = this.mode === 'demo';
@@ -451,7 +477,11 @@ export class ChaseGame {
   minimap() {
     const ctx = this.ctx, size = this.touchLayout ? 66 : this.w < 720 ? 85 : 122, left = this.w - size - (this.touchLayout ? 24 : this.w < 720 ? 18 : 40), top = this.touchLayout ? 90 : this.w < 720 ? 140 : this.h - size - 30, scale = (size - 12) / (SIZE + 150);
     ctx.save(); ctx.translate(left, top); ctx.fillStyle = '#09130de6'; ctx.fillRect(0, 0, size, size); ctx.strokeStyle = '#ffffff20'; ctx.strokeRect(0, 0, size, size); ctx.translate(6 + 75 * scale, 6 + 75 * scale); ctx.scale(scale, scale); ctx.strokeStyle = '#5c786666'; ctx.lineWidth = 20;
-    ctx.lineCap='round';for(const road of roads){ctx.beginPath();road.points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.stroke();}
+    ctx.lineCap='round';
+    if(typeof Path2D==='function'){
+      if(!minimapRoadShape){minimapRoadShape=new Path2D();for(const road of roads)road.points.forEach((p,i)=>i?minimapRoadShape.lineTo(p.x,p.y):minimapRoadShape.moveTo(p.x,p.y));}
+      ctx.stroke(minimapRoadShape);
+    }else for(const road of roads){ctx.beginPath();road.points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.stroke();}
     const p = this.player,px=wrapCity(p.x),py=wrapCity(p.y);
     for (const c of this.police) {const cx=px+c.x-p.x,cy=py+c.y-p.y;if(cx<0||cx>SIZE||cy<0||cy>SIZE)continue;ctx.fillStyle = '#ff6483'; ctx.beginPath(); ctx.arc(cx,cy,45,0,TAU);ctx.fill(); }
     ctx.translate(px,py); ctx.rotate(p.angle); ctx.fillStyle = this.color; ctx.beginPath(); ctx.moveTo(90, 0); ctx.lineTo(-60, -55); ctx.lineTo(-35, 0); ctx.lineTo(-60, 55); ctx.fill(); ctx.restore();

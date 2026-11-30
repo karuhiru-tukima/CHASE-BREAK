@@ -2,6 +2,11 @@ import { roads, roadNodes, plazas, parks, buildings, trees, sampleRoad, CITY_SIZ
 const TAU = Math.PI * 2;
 const neonColors = ['#f66aaf', '#35dce1', '#eebc5c', '#a88dff'];
 function glow(ctx,x,y,radius,color){const g=ctx.createRadialGradient(x,y,0,x,y,radius);g.addColorStop(0,color);g.addColorStop(1,'#00000000');ctx.fillStyle=g;ctx.fillRect(x-radius,y-radius,radius*2,radius*2);}
+const roadShapes=new WeakMap();
+function strokeRoad(ctx,road){
+  if(typeof Path2D==='function'){let path=roadShapes.get(road);if(!path){path=new Path2D();road.points.forEach((p,i)=>i?path.lineTo(p.x,p.y):path.moveTo(p.x,p.y));roadShapes.set(road,path);}ctx.stroke(path);}
+  else{roadPath(ctx,road);ctx.stroke();}
+}
 function roadPath(ctx,road){ctx.beginPath();road.points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));}
 export function drawCity(ctx,cam,view,t){
   // Draw every visible district, including negative coordinates and map seams.
@@ -16,10 +21,10 @@ function drawDistrict(ctx,cam,view,t){
   ctx.fillStyle='#1b2425';ctx.fillRect(0,0,3300,3300);
   for(const park of parks){ctx.beginPath();park.points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fillStyle='#20372c';ctx.fill();ctx.strokeStyle='#40634c66';ctx.lineWidth=4;ctx.stroke();ctx.fillStyle='#a9b7a252';ctx.font='10px monospace';ctx.fillText(park.name,park.points[0][0]+25,park.points[0][1]+55);}
   ctx.lineCap='round';ctx.lineJoin='round';
-  for(const road of roads){roadPath(ctx,road);ctx.strokeStyle='#3c4243';ctx.lineWidth=road.width+24;ctx.stroke();roadPath(ctx,road);ctx.strokeStyle='#737c7140';ctx.lineWidth=road.width+26;ctx.stroke();roadPath(ctx,road);ctx.strokeStyle='#1b222a';ctx.lineWidth=road.width;ctx.stroke();}
+  for(const road of roads){ctx.strokeStyle='#3c4243';ctx.lineWidth=road.width+24;strokeRoad(ctx,road);ctx.strokeStyle='#737c7140';ctx.lineWidth=road.width+26;strokeRoad(ctx,road);ctx.strokeStyle='#1b222a';ctx.lineWidth=road.width;strokeRoad(ctx,road);}
   for(const road of roads){
-    roadPath(ctx,road);ctx.strokeStyle=road.width>=135?'#d0af6c66':'#c0c7c139';ctx.lineWidth=road.width>=135?4:1.5;ctx.setLineDash(road.width>=135?[]:[16,22]);ctx.stroke();
-    if(road.width>=135){ctx.lineWidth=1.5;ctx.strokeStyle='#1b222a';ctx.stroke();}ctx.setLineDash([]);
+    ctx.strokeStyle=road.width>=135?'#d0af6c66':'#c0c7c139';ctx.lineWidth=road.width>=135?4:1.5;ctx.setLineDash(road.width>=135?[]:[16,22]);strokeRoad(ctx,road);
+    if(road.width>=135){ctx.lineWidth=1.5;ctx.strokeStyle='#1b222a';strokeRoad(ctx,road);}ctx.setLineDash([]);
     for(let d=130;d<road.length;d+=180){const p=sampleRoad(road,d);if(!visible(p))continue;const side=(Math.floor(d/180)%2)?-1:1,o=road.width/2+9,lx=p.x-Math.sin(p.angle)*o*side,ly=p.y+Math.cos(p.angle)*o*side;glow(ctx,lx,ly,62,side>0?'#47c7d51a':'#ffdb9d1b');ctx.fillStyle=side>0?'#9de9e5':'#efdab7';ctx.fillRect(lx-1.5,ly-1.5,3,3);}
     for(let d=290;d<road.length;d+=510){const p=sampleRoad(road,d);if(!visible(p))continue;ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.angle);ctx.fillStyle='#b4c3b23b';ctx.font='9px monospace';ctx.fillText(road.name,-38,road.width/2-12);ctx.restore();}
   }
